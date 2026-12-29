@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 
 from lockvariantguard import compare, parse_lock, LockError
 
@@ -184,6 +185,84 @@ class GuardTests(unittest.TestCase):
     def test_nonstandard_json(self):
         with self.assertRaises(LockError):
             parse_lock('{"lockfileVersion":3,"packages":{"": {"other":NaN}}}')
+
+    def test_retargeted_owner_alias_is_not_unchanged(self):
+        before = fixture()
+        before["packages"][OWNER]["name"] = "@demo/engine-original"
+        after = deepcopy(before)
+        after["packages"][OWNER]["name"] = "@demo/engine-replacement"
+        del after["packages"][LINUX]
+        self.assertEqual(audit(before, after), [])
+
+    def test_alias_target_versioned_wrong_identity(self):
+        before = fixture()
+        before["packages"][OWNER]["optionalDependencies"][LINUX_SPEC] = "npm:@demo/real-linux@1.2.3"
+        before["packages"][LINUX]["name"] = "@demo/real-linux"
+        after = deepcopy(before)
+        after["packages"][LINUX]["name"] = "@demo/wrong-linux"
+        self.assertEqual(audit(before, after)[0]["kind"], "identity-mismatch")
+
+    def test_identity_inferred_from_path_when_name_omitted(self):
+        before = fixture()
+        before["packages"][OWNER]["name"] = "engine"
+        after = deepcopy(before)
+        del after["packages"][OWNER]["name"]
+        del after["packages"][LINUX]
+        self.assertEqual(audit(before, after)[0]["kind"], "missing")
+
+    def test_unchanged_alias_with_missing_target(self):
+        before = fixture()
+        before["packages"][OWNER]["optionalDependencies"][LINUX_SPEC] = "npm:@demo/real-linux@1.2.3"
+        before["packages"][LINUX]["name"] = "@demo/real-linux"
+        after = deepcopy(before)
+        del after["packages"][LINUX]
+        self.assertEqual(audit(before, after)[0]["kind"], "missing")
+
+    def test_malformed_relevant_metadata_fails(self):
+        for key, value in (("link","true"), ("inBundle",1), ("name", []), ("name", "bad\x00name")):
+            before = fixture()
+            before["packages"][OWNER][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(LockError):
+                parse_lock(json.dumps(before))
+
+    def test_output_budget_bounds_amplified_findings(self):
+        before = fixture()
+        before["packages"][LINUX]["os"] = ["synthetic-" + "x"*500]
+        for i in range(10):
+            before["packages"]["node_modules/o"+str(i)] = deepcopy(before["packages"][OWNER])
+        after = deepcopy(before)
+        del after["packages"][LINUX]
+        with patch("lockvariantguard.MAX_OUTPUT_BYTES", 2048, create=True):
+            with self.assertRaises(LockError):
+                audit(before, after)
+
+    def test_malformed_input_does_not_echo_private_key_data(self):
+        with tempfile.TemporaryDirectory() as temp:
+            a = Path(temp) / "a"; b = Path(temp) / "b"
+            a.write_text(json.dumps(fixture()), encoding="utf-8")
+            b.write_text('{"SECRET_TOKEN_VALUE":1,"SECRET_TOKEN_VALUE":2}', encoding="utf-8")
+            run = subprocess.run([sys.executable, str(ROOT / "lockvariantguard.py"), str(a), str(b)],
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, 2)
+            self.assertNotIn("SECRET_TOKEN_VALUE", run.stderr)
+
+    def test_input_complexity_limits(self):
+        before = fixture()
+        with patch("lockvariantguard.MAX_PACKAGES", 1):
+            with self.assertRaisesRegex(LockError, "package count"):
+                parse_lock(json.dumps(before))
+        with patch("lockvariantguard.MAX_EDGES", 1):
+            with self.assertRaisesRegex(LockError, "optional edge count"):
+                parse_lock(json.dumps(before))
+        with patch("lockvariantguard.MAX_PATH_DEPTH", 0):
+            with self.assertRaisesRegex(LockError, "package path limit"):
+                parse_lock(json.dumps(before))
+        with patch("lockvariantguard.MAX_FIELD_LENGTH", 5):
+            with self.assertRaises(LockError):
+                parse_lock(json.dumps(before))
+        before["packages"][LINUX]["os"] = ["linux"] * 257
+        with self.assertRaises(LockError):
+            parse_lock(json.dumps(before))
 
     def test_cli(self):
         before = fixture(); after = deepcopy(before); del after["packages"][LINUX]

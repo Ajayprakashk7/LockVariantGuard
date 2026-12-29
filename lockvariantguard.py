@@ -8,7 +8,14 @@ import stat
 import sys
 
 MAX_BYTES = 64 * 1024 * 1024
-VERSION = "0.1.0"
+MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+MAX_PACKAGES = 200_000
+MAX_EDGES = 500_000
+MAX_PATH_LENGTH = 4096
+MAX_PATH_DEPTH = 128
+MAX_FIELD_LENGTH = 8192
+MAX_PLATFORM_VALUES = 256
+VERSION = "0.1.1"
 NAME = re.compile(r"(?:@[^/\\\s]+/)?[^/@\\\s]+\Z")
 PLATFORM_KEYS = ("os", "cpu", "libc")
 
@@ -21,42 +28,62 @@ def reject_duplicate_keys(items):
     result = {}
     for key, value in items:
         if key in result:
-            raise LockError(f"duplicate JSON key: {key!r}")
+            raise LockError("duplicate JSON key")
         result[key] = value
     return result
 
 
 def reject_nonstandard_constant(value):
-    raise LockError(f"nonstandard JSON constant: {value}")
+    raise LockError("nonstandard JSON constant")
 
 
 def parse_lock(raw):
     try:
         lock = json.loads(raw, object_pairs_hook=reject_duplicate_keys,
                           parse_constant=reject_nonstandard_constant)
+    except LockError:
+        raise
+    except json.JSONDecodeError as exc:
+        raise LockError(f"invalid JSON at line {exc.lineno}, column {exc.colno}") from exc
     except (ValueError, RecursionError) as exc:
-        raise LockError(f"invalid JSON: {exc}") from exc
+        raise LockError("invalid JSON") from exc
     if not isinstance(lock, dict) or type(lock.get("lockfileVersion")) is not int or lock["lockfileVersion"] not in (2, 3):
         raise LockError("expected npm lockfileVersion 2 or 3")
     packages = lock.get("packages")
     if not isinstance(packages, dict) or "" not in packages:
         raise LockError("expected packages object with root entry")
+    if len(packages) > MAX_PACKAGES:
+        raise LockError("package count limit exceeded")
+    edge_count = 0
     for path, package in packages.items():
+        if len(path) > MAX_PATH_LENGTH or path.count("/") > MAX_PATH_DEPTH:
+            raise LockError("package path limit exceeded")
         if not isinstance(package, dict):
-            raise LockError(f"non-object package at {path!r}")
-        if "version" in package and not isinstance(package["version"], str):
-            raise LockError(f"non-string version at {path!r}")
+            raise LockError("non-object package entry")
+        if "version" in package and (not isinstance(package["version"], str)
+                                     or len(package["version"]) > MAX_FIELD_LENGTH):
+            raise LockError("invalid version field")
+        if path and "name" in package and not valid_name(package["name"]):
+            raise LockError("invalid package name")
+        for flag in ("link", "inBundle"):
+            if flag in package and type(package[flag]) is not bool:
+                raise LockError(f"invalid {flag} flag")
         edges = package.get("optionalDependencies", {})
         if not isinstance(edges, dict) or any(
-            not isinstance(spec, str) or not spec.strip() or not NAME.fullmatch(name)
-            or name in (".", "..", "node_modules") or name.split("/")[-1] in (".", "..", "node_modules")
+            not isinstance(spec, str) or len(spec) > MAX_FIELD_LENGTH or not spec.strip()
+            or not valid_name(name)
             for name, spec in edges.items()
         ):
-            raise LockError(f"invalid optionalDependencies at {path!r}")
+            raise LockError("invalid optionalDependencies")
+        edge_count += len(edges)
+        if edge_count > MAX_EDGES:
+            raise LockError("optional edge count limit exceeded")
         for key in PLATFORM_KEYS:
             if key in package and (not isinstance(package[key], list) or
-                                   any(not isinstance(v, str) or not v.strip() for v in package[key])):
-                raise LockError(f"invalid {key} list at {path!r}")
+                                   len(package[key]) > MAX_PLATFORM_VALUES or
+                                   any(not isinstance(v, str) or len(v) > MAX_FIELD_LENGTH
+                                       or not v.strip() for v in package[key])):
+                raise LockError(f"invalid {key} list")
     return packages
 
 
@@ -73,6 +100,12 @@ def load_lock(path):
         if len(data) > MAX_BYTES:
             raise LockError("lockfile exceeds 64 MiB limit")
     return parse_lock(data.decode("utf-8-sig"))
+
+
+def valid_name(name):
+    return (isinstance(name, str) and len(name) <= MAX_FIELD_LENGTH and bool(NAME.fullmatch(name))
+            and name.split("/")[-1] not in (".", "..", "node_modules")
+            and not any(ord(c) < 32 or ord(c) == 127 for c in name))
 
 
 def is_standard_owner(path):
@@ -93,8 +126,7 @@ def is_standard_owner(path):
         else:
             name = parts[i]
             i += 1
-        if (not NAME.fullmatch(name) or name.split("/")[-1] in
-                (".", "..", "node_modules")):
+        if not valid_name(name):
             return False
     return True
 
@@ -112,6 +144,14 @@ def resolve(packages, owner, name):
         current = current[:marker] if marker != -1 else ""
 
 
+def package_identity(path, package):
+    """npm alias package.name, otherwise the final installed folder name."""
+    if "name" in package:
+        return package["name"]
+    parts = path.split("/")
+    return "/".join(parts[-2:]) if len(parts) > 1 and parts[-2].startswith("@") else parts[-1]
+
+
 def is_versioned(package):
     return bool(package.get("version", "").strip())
 
@@ -122,13 +162,16 @@ def is_special(package):
 
 def compare(baseline, candidate):
     findings = []
+    # Compact JSON byte count, including separators and the fixed envelope.
+    output_bytes = len('{"schema_version":1,"findings":[]}') + 1
     for owner in sorted(baseline):
         if not is_standard_owner(owner) or owner not in candidate:
             continue
         old, new = baseline[owner], candidate[owner]
         if is_special(old) or is_special(new):
             continue
-        if owner and (not is_versioned(old) or old.get("version") != new.get("version")):
+        if owner and (not is_versioned(old) or old.get("version") != new.get("version")
+                      or package_identity(owner, old) != package_identity(owner, new)):
             continue
         for name, spec in sorted(old.get("optionalDependencies", {}).items()):
             if new.get("optionalDependencies", {}).get(name) != spec:
@@ -143,16 +186,31 @@ def compare(baseline, candidate):
             new_path = resolve(candidate, owner, name)
             if new_path is None:
                 kind = "missing"
-            elif is_versioned(candidate[new_path]) or is_special(candidate[new_path]):
+            elif is_special(candidate[new_path]):
                 continue
-            else:
+            elif not is_versioned(candidate[new_path]):
                 kind = "versionless"
-            findings.append({
+            elif package_identity(original_path, original) != package_identity(new_path, candidate[new_path]):
+                kind = "identity-mismatch"
+            else:
+                continue
+            finding = {
                 "kind": kind, "owner_path": owner, "dependency": name,
                 "spec": spec, "baseline_path": original_path,
                 "baseline_version": original["version"], "platform": restrictions,
                 "candidate_path": new_path,
-            })
+            }
+            if kind == "identity-mismatch":
+                finding["baseline_name"] = package_identity(original_path, original)
+                finding["candidate_name"] = package_identity(new_path, candidate[new_path])
+            # Reused metadata can make output far larger than either input.
+            # The bound applies before retaining a finding or serializing the whole list.
+            for chunk in json.JSONEncoder(ensure_ascii=True, separators=(",", ":")).iterencode(finding):
+                output_bytes += len(chunk)
+                if output_bytes >= MAX_OUTPUT_BYTES:
+                    raise LockError("findings output limit exceeded")
+            output_bytes += 1
+            findings.append(finding)
     return findings
 
 
@@ -165,21 +223,37 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         baseline = load_lock(args.baseline)
+    except LockError as exc:
+        print(f"LockVariantGuard: baseline: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, UnicodeError):
+        print("LockVariantGuard: baseline: unable to read UTF-8 regular file", file=sys.stderr)
+        return 2
+    try:
         candidate = load_lock(args.candidate)
-    except (LockError, OSError, UnicodeError) as exc:
+    except LockError as exc:
+        print(f"LockVariantGuard: candidate: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, UnicodeError):
+        print("LockVariantGuard: candidate: unable to read UTF-8 regular file", file=sys.stderr)
+        return 2
+    try:
+        findings = compare(baseline, candidate)
+    except LockError as exc:
         print(f"LockVariantGuard: {exc}", file=sys.stderr)
         return 2
-    findings = compare(baseline, candidate)
     if args.json:
         print(json.dumps({"schema_version": 1, "findings": findings}, ensure_ascii=True,
-                         sort_keys=True, indent=2))
+                         sort_keys=True, separators=(",", ":")))
     elif findings:
         for item in findings:
             owner = item["owner_path"] or "<root>"
             print(f'{item["kind"]}: {ascii(item["dependency"])} for {ascii(owner)}; '
                   f'baseline version {ascii(item["baseline_version"])} '
                   f'platform {json.dumps(item["platform"], sort_keys=True, ensure_ascii=True)}')
-        print(f"{len(findings)} unchanged optional dependency edge(s) lost a versioned platform variant.")
+            if item["kind"] == "identity-mismatch":
+                print(f'  expected {ascii(item["baseline_name"])}; found {ascii(item["candidate_name"])}')
+        print(f"{len(findings)} unchanged optional dependency edge(s) lost or replaced a versioned platform variant.")
     else:
         print("No supported optional platform regressions found (not a completeness guarantee).")
     return 1 if findings else 0
