@@ -9,3 +9,7 @@ Inputs are limited to regular files of up to 64 MiB, 200,000 packages and 500,00
 ## Reporting
 
 Use the repository's private vulnerability-reporting feature if enabled. Otherwise request a private contact method without exposing exploit details, credentials, private lockfiles or organizational identifiers in an issue. Include a minimal synthetic reproduction and version information. This early project does not promise a response SLA or a bug bounty.
+
+## Consumer CI
+
+The example uses an immutable guard commit and separately checked-out PR merge commit, read-only GitHub token permissions, no credential persistence, and no execution of candidate code. It rejects missing, oversized or nonregular committed lockfile entries and mismatched event parents. Findings are captured privately and only the result category is printed; local detailed reports are still sensitive. Do not switch the workflow to `pull_request_target`, execute a PR-controlled guard script, weaken error handling, or pass tokens into the analyzer. Initial missing baselines fail closed rather than allowing the check to be bypassed. A PR-editable workflow is not itself a tamper-proof policy; protect workflow and contract changes with trusted review or a centrally governed required workflow/ruleset.

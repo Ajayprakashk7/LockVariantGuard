@@ -1,0 +1,7 @@
+include .gitignore
+include CHANGELOG.md CONTRIBUTING.md SECURITY.md
+include docs/RESEARCH.md
+include examples/*.json examples/github-actions.yml
+include tests/test_*.py
+include scripts/smoke-install.py
+include .github/workflows/test.yml

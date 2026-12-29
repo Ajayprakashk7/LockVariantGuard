@@ -15,7 +15,7 @@ MAX_PATH_LENGTH = 4096
 MAX_PATH_DEPTH = 128
 MAX_FIELD_LENGTH = 8192
 MAX_PLATFORM_VALUES = 256
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 NAME = re.compile(r"(?:@[^/\\\s]+/)?[^/@\\\s]+\Z")
 PLATFORM_KEYS = ("os", "cpu", "libc")
 

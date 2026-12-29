@@ -1,0 +1,77 @@
+# Copy this file to .github/workflows/lockvariantguard.yml in your npm project.
+# The tool is pinned separately from the PR being inspected.
+name: LockVariantGuard
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  lockvariantguard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact PR merge result
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          path: project
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Checkout trusted guard version
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: Ajayprakashk7/LockVariantGuard
+          ref: fb09d8465a7beaa4561406ec3fd07a5b2e84c496 # reviewed v0.1.1
+          path: guard
+          persist-credentials: false
+      - name: Setup Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Compare the merge result to its precise base
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ github.workspace }}/project
+          GUARD_DIR: ${{ github.workspace }}/guard
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.sha }}
+          LOCKFILE: package-lock.json
+        run: |
+          set -euo pipefail
+          fail() { printf '%s\n' "LockVariantGuard: $1" >&2; exit 2; }
+          for sha in "$BASE_SHA" "$HEAD_SHA" "$MERGE_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "invalid event commit"
+          done
+          actual=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null) || fail "checkout unavailable"
+          first=$(git -C "$PROJECT_DIR" rev-parse "$MERGE_SHA^1" 2>/dev/null) || fail "base parent unavailable"
+          second=$(git -C "$PROJECT_DIR" rev-parse "$MERGE_SHA^2" 2>/dev/null) || fail "head parent unavailable"
+          [[ "$actual" == "$MERGE_SHA" && "$first" == "$BASE_SHA" && "$second" == "$HEAD_SHA" ]] ||
+            fail "checkout or merge parents do not match event"
+          [[ -n "$LOCKFILE" && "$LOCKFILE" != /* ]] || fail "lockfile must be repository-relative"
+          umask 077
+          tmp=$(mktemp -d) || fail "unable to create temporary directory"
+          trap 'rm -rf -- "$tmp"' EXIT
+          extract() {
+            local revision="$1" destination="$2" entry size
+            entry=$(git -C "$PROJECT_DIR" ls-tree --full-tree "$revision" -- ":(literal)$LOCKFILE" 2>/dev/null) ||
+              fail "unable to read lockfile tree entry"
+            case "$entry" in
+              '100644 blob '*|'100755 blob '*) ;;
+              *) fail "lockfile is missing or is not a regular file in the specified commit" ;;
+            esac
+            size=$(git -C "$PROJECT_DIR" cat-file -s "$revision:$LOCKFILE" 2>/dev/null) || fail "unable to read lockfile size"
+            [[ "$size" =~ ^[0-9]+$ ]] && [[ "$size" -le 67108864 ]] || fail "lockfile exceeds supported size"
+            git -C "$PROJECT_DIR" cat-file blob "$revision:$LOCKFILE" > "$destination" 2>/dev/null ||
+              fail "unable to extract lockfile"
+          }
+          extract "$BASE_SHA" "$tmp/baseline.json"
+          extract "$MERGE_SHA" "$tmp/candidate.json"
+          status=0
+          python3 -B "$GUARD_DIR/lockvariantguard.py" "$tmp/baseline.json" "$tmp/candidate.json" > "$tmp/report" 2>&1 || status=$?
+          case "$status" in
+            0) echo "LockVariantGuard: no supported regressions found (not an installability guarantee)." ;;
+            1) echo "LockVariantGuard: supported regression detected; reproduce locally to inspect private details." >&2; exit 1 ;;
+            *) fail "analysis failed or unsupported input; reproduce locally for details" ;;
+          esac

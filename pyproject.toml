@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lockvariantguard"
+dynamic = ["version"]
+description = "Offline regression detector for npm optional platform lock entries"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: POSIX",
+  "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Repository = "https://github.com/Ajayprakashk7/LockVariantGuard"
+Issues = "https://github.com/Ajayprakashk7/LockVariantGuard/issues"
+
+[project.scripts]
+lockvariantguard = "lockvariantguard:main"
+
+[tool.setuptools]
+py-modules = ["lockvariantguard"]
+
+[tool.setuptools.dynamic]
+version = {attr = "lockvariantguard.VERSION"}
