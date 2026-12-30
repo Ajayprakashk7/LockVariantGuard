@@ -1,0 +1,53 @@
+{
+  "repo": "LockVariantGuard",
+  "owner": "Ajayprakashk7",
+  "snapshot": "2026-12-30T07:53:52.983131+00:00",
+  "description": "Offline npm lockfile regression checker for missing platform-specific optional dependencies",
+  "stars": 0,
+  "forks": 0,
+  "branch": "main",
+  "pushed_at": "2026-12-29T19:07:25Z",
+  "release": "v0.2.0",
+  "release_date": "2026-12-29T19:07:26Z",
+  "commit": "b2a68a22c0ab9c16e7ede2d50766763e7e25675a",
+  "cases": [
+    {
+      "label": "Missing Linux variant",
+      "exit": 1,
+      "verdict": "Regression found",
+      "subtitle": "@demo/engine-linux-x64",
+      "rows": [
+        "Baseline  1.2.3",
+        "Candidate  absent",
+        "Platform  linux / x64 / glibc",
+        "Finding  missing"
+      ],
+      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/missing-linux.json --json"
+    },
+    {
+      "label": "Versionless Linux variant",
+      "exit": 1,
+      "verdict": "Regression found",
+      "subtitle": "@demo/engine-linux-x64",
+      "rows": [
+        "Baseline  1.2.3",
+        "Candidate  no version",
+        "Platform  linux / x64 / glibc",
+        "Finding  versionless"
+      ],
+      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/versionless-linux.json --json"
+    },
+    {
+      "label": "Unchanged baseline",
+      "exit": 0,
+      "verdict": "No regression found",
+      "subtitle": "Supported optional edges",
+      "rows": [
+        "Baseline  1.2.3",
+        "Candidate  1.2.3",
+        "Finding  none within scope"
+      ],
+      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/baseline.json --json"
+    }
+  ]
+}
