@@ -99,6 +99,11 @@ def load_lock(path):
         data = handle.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise LockError("lockfile exceeds 64 MiB limit")
+        after = os.fstat(handle.fileno())
+        if (len(data) != info.st_size or
+            (info.st_size, info.st_mtime_ns, info.st_ctime_ns) !=
+            (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+            raise LockError("lockfile changed during read; retry with a stable snapshot")
     return parse_lock(data.decode("utf-8-sig"))
 
 

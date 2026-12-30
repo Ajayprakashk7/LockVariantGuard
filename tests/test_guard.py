@@ -8,7 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-from lockvariantguard import compare, parse_lock, LockError
+from lockvariantguard import compare, parse_lock, load_lock, LockError
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "node_modules/engine"
@@ -263,6 +263,20 @@ class GuardTests(unittest.TestCase):
         before["packages"][LINUX]["os"] = ["linux"] * 257
         with self.assertRaises(LockError):
             parse_lock(json.dumps(before))
+
+    def test_lockfile_change_during_read_invalidates_snapshot(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temp:
+            p=Path(temp)/"lock.json"
+            p.write_text(json.dumps(fixture()), encoding="utf-8")
+            info=p.stat()
+            before=SimpleNamespace(st_mode=info.st_mode,st_size=info.st_size,
+                st_mtime_ns=info.st_mtime_ns,st_ctime_ns=info.st_ctime_ns)
+            after=SimpleNamespace(st_mode=info.st_mode,st_size=info.st_size,
+                st_mtime_ns=info.st_mtime_ns+1,st_ctime_ns=info.st_ctime_ns+1)
+            with patch("lockvariantguard.os.fstat",side_effect=[before,after]):
+                with self.assertRaisesRegex(LockError,"changed"):
+                    load_lock(p)
 
     def test_cli(self):
         before = fixture(); after = deepcopy(before); del after["packages"][LINUX]
