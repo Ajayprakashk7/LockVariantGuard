@@ -9,7 +9,8 @@ function selectCase(index){
   document.querySelectorAll("[data-case]").forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.case)===index)));
   get("result").dataset.exit=String(item.exit);
   set("exit","exit "+item.exit);set("verdict",item.verdict);set("subtitle",item.subtitle);
-  const list=get("rows");list.replaceChildren(...item.rows.map(row=>{const el=document.createElement("li");el.textContent=row;return el;}));set("command",item.command);
+  const list=get("rows");list.replaceChildren(...item.rows.map(row=>{const el=document.createElement("li");el.textContent=row;return el;}));set("command",item.command);set("diff-base",item.baseline);set("diff-candidate",item.candidate);set("candidate-file",item.candidateFile);
+  if(window.gsap&&!matchMedia("(prefers-reduced-motion: reduce)").matches){gsap.fromTo("#diff-candidate",{opacity:.4,y:5},{opacity:1,y:0,duration:.25,clearProps:"transform,opacity",overwrite:true});}
 }
 async function copyText(id){
   const text=get(id).textContent;

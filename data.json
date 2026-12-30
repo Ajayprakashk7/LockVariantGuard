@@ -22,7 +22,10 @@
         "Platform  linux / x64 / glibc",
         "Finding  missing"
       ],
-      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/missing-linux.json --json"
+      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/missing-linux.json --json",
+      "baseline": "{\n  \"node_modules/@demo/engine-linux-x64\": {\n    \"version\": \"1.2.3\",\n    \"optional\": true,\n    \"os\": [\n      \"linux\"\n    ],\n    \"cpu\": [\n      \"x64\"\n    ],\n    \"libc\": [\n      \"glibc\"\n    ]\n  }\n}",
+      "candidate": "// No package entry in missing-linux.json",
+      "candidateFile": "missing-linux.json"
     },
     {
       "label": "Versionless Linux variant",
@@ -35,7 +38,10 @@
         "Platform  linux / x64 / glibc",
         "Finding  versionless"
       ],
-      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/versionless-linux.json --json"
+      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/versionless-linux.json --json",
+      "baseline": "{\n  \"node_modules/@demo/engine-linux-x64\": {\n    \"version\": \"1.2.3\",\n    \"optional\": true,\n    \"os\": [\n      \"linux\"\n    ],\n    \"cpu\": [\n      \"x64\"\n    ],\n    \"libc\": [\n      \"glibc\"\n    ]\n  }\n}",
+      "candidate": "{\n  \"node_modules/@demo/engine-linux-x64\": {\n    \"optional\": true,\n    \"os\": [\n      \"linux\"\n    ],\n    \"cpu\": [\n      \"x64\"\n    ],\n    \"libc\": [\n      \"glibc\"\n    ]\n  }\n}",
+      "candidateFile": "versionless-linux.json"
     },
     {
       "label": "Unchanged baseline",
@@ -47,7 +53,10 @@
         "Candidate  1.2.3",
         "Finding  none within scope"
       ],
-      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/baseline.json --json"
+      "command": "python3 -B lockvariantguard.py examples/baseline.json examples/baseline.json --json",
+      "baseline": "{\n  \"node_modules/@demo/engine-linux-x64\": {\n    \"version\": \"1.2.3\",\n    \"optional\": true,\n    \"os\": [\n      \"linux\"\n    ],\n    \"cpu\": [\n      \"x64\"\n    ],\n    \"libc\": [\n      \"glibc\"\n    ]\n  }\n}",
+      "candidate": "{\n  \"node_modules/@demo/engine-linux-x64\": {\n    \"version\": \"1.2.3\",\n    \"optional\": true,\n    \"os\": [\n      \"linux\"\n    ],\n    \"cpu\": [\n      \"x64\"\n    ],\n    \"libc\": [\n      \"glibc\"\n    ]\n  }\n}",
+      "candidateFile": "baseline.json"
     }
   ]
 }
